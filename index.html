@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Buzones BCN</title>
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--navy:#14213d;--yel:#ffc300;--ok:#2a9d5c;--bad:#d1495b;--bg:#f4f5f7;--ink:#14213d;--card:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+#app{display:grid;grid-template-rows:auto 1fr auto;height:100dvh}
+header{background:var(--navy);color:#fff;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;display:flex;gap:8px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1}
+header small{opacity:.8}
+#map{width:100%;height:100%}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px);background:var(--navy)}
+button{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:12px;padding:8px 10px;cursor:pointer;background:#fff;color:var(--navy)}
+button.y{background:var(--yel)}button.g{background:var(--ok);color:#fff}button.r{background:var(--bad);color:#fff}button.ghost{background:#e7e9ee}
+nav button{font-size:13px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px}
+nav button b{font-size:20px;line-height:1}
+.sheet{position:fixed;inset:auto 0 0 0;max-height:82dvh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -8px 30px #0004;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);z-index:1000;transform:translateY(105%);transition:transform .2s}
+.sheet.open{transform:none}
+.sheet h2{margin:0 0 10px;font-size:20px}
+label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px;border:1px solid #c7cbd4;border-radius:10px;background:#fff;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.list{list-style:none;padding:0;margin:0}
+.list li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #eee}
+.num{flex:none;width:32px;height:32px;border-radius:50%;background:var(--yel);display:grid;place-items:center;font-weight:700}
+.num.done{background:var(--ok);color:#fff}
+.li-main{flex:1}.li-main small{display:block;color:#5b6475}
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 6px #0006;display:grid;place-items:center}
+.pin span{transform:rotate(45deg);font:700 12px system-ui;color:var(--navy)}
+.me{width:18px;height:18px;border-radius:50%;background:#1e88e5;border:3px solid #fff;box-shadow:0 0 0 6px #1e88e533}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 60px);transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 14px;border-radius:10px;z-index:2000;display:none;max-width:90vw;text-align:center}
+#gps{font-size:12px;padding:4px 8px;border-radius:999px;background:#ffffff22}
+.thumbs{display:flex;gap:6px;overflow-x:auto;margin-top:8px}.thumbs img{height:90px;border-radius:8px}
+.hint{font-size:13px;color:#5b6475}
+.cand{background:#f1f3f7;border-radius:12px;padding:4px 12px 12px;margin-bottom:6px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:600;margin:10px 0}.chk input{width:22px;height:22px}
+#addMode{position:fixed;top:calc(env(safe-area-inset-top) + 64px);left:50%;transform:translateX(-50%);z-index:900;background:var(--yel);padding:8px 14px;border-radius:999px;font-weight:700;display:none;box-shadow:0 2px 8px #0004}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>Buzones BCN <small id="count"></small></h1><span id="gps">GPS…</span></header>
+  <div id="map"></div>
+  <nav>
+    <button class="y" id="bAdd"><b>＋</b>Edificio</button>
+    <button id="bRoute"><b>➜</b>Ruta</button>
+    <button class="y" id="bPhoto"><b>◉</b>Foto</button>
+    <button id="bMenu"><b>≡</b>Más</button>
+  </nav>
+</div>
+<div id="addMode">Toca el mapa donde está el edificio · <u id="cancelAdd">cancelar</u></div>
+<div id="toast"></div>
+<input type="file" id="cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="imp" accept="application/json" hidden>
+
+<section class="sheet" id="sEdit">
+  <h2 id="eTitle">Edificio</h2>
+  <div id="eCand" class="cand" hidden><p class="hint" id="eCandTxt"></p><div class="row"><button class="g" id="eYes">Sí, buzones fuera</button><button class="r" id="eNo">No tiene</button></div></div>
+  <label for="fAddr">Dirección</label><input id="fAddr" placeholder="Carrer de ..., 12">
+  <div class="row">
+    <div><label for="fBox">Buzones fuera</label><input id="fBox" type="number" min="1" value="4" inputmode="numeric"></div>
+    <div><label for="fFloors">Pisos</label><select id="fFloors"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option value="7">7 o más</option></select></div>
+  </div>
+  <label for="fNotes">Notas</label><input id="fNotes" placeholder="Buzones a la izquierda del portal…">
+  <div class="thumbs" id="fThumbs"></div>
+  <div class="row" style="margin-top:14px"><button class="y" id="eSave">Guardar</button><button class="g" id="ePhoto">Foto aquí</button></div>
+  <div class="row" style="margin-top:8px"><button class="ghost" id="eNav">Ir (Google Maps)</button><button class="r" id="eDel">Borrar</button></div>
+  <div class="row" style="margin-top:8px"><button class="ghost" id="eClose">Cerrar</button></div>
+</section>
+
+<section class="sheet" id="sRoute">
+  <h2>Ruta de hoy</h2>
+  <div class="row"><div><label for="rMin">Mínimo de buzones</label><input id="rMin" type="number" min="1" value="4"></div><div><label for="rFloors">Pisos mínimos</label><select id="rFloors"><option value="1">1+</option><option value="3">3+</option><option value="5">5+</option><option value="7">7+</option></select></div></div>
+  <label class="chk"><input type="checkbox" id="rCand"> Incluir los 30 candidatos más cercanos (para explorar)</label>
+  <p class="hint" id="rInfo"></p>
+  <ol class="list" id="rList"></ol>
+  <div class="row" style="margin-top:10px"><button class="y" id="rCalc">Calcular ruta</button><button class="ghost" id="rGmaps">Abrir en Google Maps</button></div>
+  <div class="row" style="margin-top:8px"><button class="ghost" id="rReset">Nueva jornada (desmarcar)</button><button class="ghost" id="rClose">Cerrar</button></div>
+</section>
+
+<section class="sheet" id="sMenu">
+  <h2>Más</h2>
+  <p class="hint">Todo se guarda solo en este móvil. Haz copia de seguridad de vez en cuando.</p>
+  <div class="row"><button class="ghost" id="mExport">Copia de seguridad</button><button class="ghost" id="mImport">Restaurar copia</button></div>
+  <div class="row" style="margin-top:8px"><button class="ghost" id="mCsv">Informe CSV de hoy</button><button class="ghost" id="mPhotos">Descargar fotos de hoy</button></div>
+  <div class="row" style="margin-top:8px"><button class="y" id="mLoad">Cargar candidatos de Sant Martí</button></div>
+  <p class="hint">Edificios del Catastro con 4 o más viviendas. Salen como puntos de color según los pisos (gris 1-2, verde 3-4, azul 5-6, morado 7+). Al pasar por delante toca el punto y marca "Sí" o "No".</p>
+  <label for="mAcc">Precisión GPS exigida para la foto (metros)</label><input id="mAcc" type="number" value="15" min="3">
+  <div class="row" style="margin-top:12px"><button class="ghost" id="mClose">Cerrar</button></div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast=(t,ms=2600)=>{const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)};
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const dist=(a,b)=>{const R=6371000,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lng-a.lng)*r;const h=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+
+/* ---------- storage: IndexedDB ---------- */
+let db;
+const idb=()=>new Promise((ok,ko)=>{const q=indexedDB.open('buzones',1);q.onupgradeneeded=()=>{const d=q.result;d.createObjectStore('b',{keyPath:'id'});const p=d.createObjectStore('p',{keyPath:'id'});p.createIndex('bid','bid')};q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error)});
+const tx=(s,m,f)=>new Promise((ok,ko)=>{const t=db.transaction(s,m);const r=f(t.objectStore(s));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>ko(t.error)});
+const all=s=>tx(s,'readonly',o=>o.getAll());
+const put=(s,v)=>tx(s,'readwrite',o=>o.put(v));
+const del=(s,k)=>tx(s,'readwrite',o=>o.delete(k));
+
+let B=[];let me=null;let route=[];let editing=null;let adding=false;
+
+/* ---------- map ---------- */
+const map=L.map('map',{zoomControl:false}).setView([41.3874,2.1686],15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const layer=L.layerGroup().addTo(map);let line=null;let meMk=null;
+const icon=(b,n)=>L.divIcon({className:'',iconSize:[30,30],iconAnchor:[15,30],html:`<div class="pin" style="background:${b.done===today()?'#2a9d5c':'#ffc300'}"><span>${n??b.boxes}</span></div>`});
+const canv=L.canvas({padding:.3});const candLayer=L.layerGroup().addTo(map);
+const isOk=b=>!b.st||b.st==='ok';
+const fcol=f=>f>=7?'#5a189a':f>=5?'#3a86ff':f>=3?'#06a77d':'#8d99ae';
+function drawCand(){
+  candLayer.clearLayers();if(map.getZoom()<15)return;
+  const bd=map.getBounds().pad(.2),min=+$('rMin').value||1,fl=+$('rFloors').value||1;
+  B.forEach(b=>{if(b.st!=='cand'&&b.st!=='no')return;if(!bd.contains([b.lat,b.lng]))return;
+    if(b.st==='no'){if(map.getZoom()>=17)L.circleMarker([b.lat,b.lng],{renderer:canv,radius:4,color:'#d1495b',weight:2,fill:false}).on('click',()=>openEdit(b)).addTo(candLayer);return}
+    if(b.boxes<min||b.floors<fl)return;
+    L.circleMarker([b.lat,b.lng],{renderer:canv,radius:map.getZoom()>=17?9:6,color:'#fff',weight:1.5,fillColor:fcol(b.floors),fillOpacity:.85}).on('click',()=>openEdit(b)).addTo(candLayer)});
+}
+map.on('moveend',drawCand);
+function draw(){
+  layer.clearLayers();drawCand();
+  const order=new Map(route.map((b,i)=>[b.id,i+1]));
+  B.filter(b=>isOk(b)||order.has(b.id)).forEach(b=>L.marker([b.lat,b.lng],{icon:icon(b,order.get(b.id))}).on('click',()=>openEdit(b)).addTo(layer));
+  if(line)map.removeLayer(line);
+  if(route.length){const pts=(me?[[me.lat,me.lng]]:[]).concat(route.map(b=>[b.lat,b.lng]));line=L.polyline(pts,{color:'#14213d',weight:4,dashArray:'8 8'}).addTo(map)}
+  const ok=B.filter(isOk),done=ok.filter(b=>b.done===today()).length;$('count').textContent=`· ${done}/${ok.length} hoy`;
+}
+
+/* ---------- GPS ---------- */
+let watch=null;
+function startGPS(){
+  if(!navigator.geolocation){$('gps').textContent='Sin GPS';return}
+  watch=navigator.geolocation.watchPosition(p=>{
+    me={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,t:p.timestamp};
+    $('gps').textContent=`GPS ±${Math.round(me.acc)} m`;
+    if(!meMk){meMk=L.marker([me.lat,me.lng],{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[18,18]})}).addTo(map);map.setView([me.lat,me.lng],17)}
+    else meMk.setLatLng([me.lat,me.lng]);
+  },e=>{$('gps').textContent='GPS: '+(e.code===1?'permiso denegado':'sin señal')},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+}
+// Waits for a fresh fix at or below the required accuracy (or the best seen within 12 s)
+function precisePos(){
+  const need=+($('mAcc').value)||15;
+  if(me&&Date.now()-me.t<5000&&me.acc<=need)return Promise.resolve({...me});
+  return new Promise((ok,ko)=>{let best=null;const t0=Date.now();
+    const w=navigator.geolocation.watchPosition(p=>{const c=p.coords;if(!best||c.accuracy<best.acc)best={lat:c.latitude,lng:c.longitude,acc:c.accuracy,t:p.timestamp};
+      if(best.acc<=need||Date.now()-t0>12000){navigator.geolocation.clearWatch(w);ok(best)}},
+      e=>{navigator.geolocation.clearWatch(w);best?ok(best):ko(e)},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    setTimeout(()=>{navigator.geolocation.clearWatch(w);best?ok(best):ko(new Error('timeout'))},14000);
+  });
+}
+
+/* ---------- add / edit buildings ---------- */
+$('bAdd').onclick=()=>{
+  if(adding&&me){adding=false;$('addMode').style.display='none';newAt(me.lat,me.lng);return}
+  adding=true;$('addMode').style.display='block';
+  if(me)toast('Toca el mapa, o pulsa otra vez ＋ para usar tu posición');
+};
+$('cancelAdd').onclick=()=>{adding=false;$('addMode').style.display='none'};
+map.on('click',e=>{if(!adding)return;adding=false;$('addMode').style.display='none';newAt(e.latlng.lat,e.latlng.lng)});
+async function newAt(lat,lng){
+  const b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),lat,lng,addr:'',boxes:4,floors:4,notes:'',done:null,created:Date.now()};
+  openEdit(b,true);
+  try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&lat=${lat}&lon=${lng}`,{headers:{'Accept-Language':'es'}});const j=await r.json();const a=j.address||{};
+    if(!$('fAddr').value)$('fAddr').value=[a.road,a.house_number].filter(Boolean).join(', ')+(a.postcode?` (${a.postcode})`:'')}catch(_){}
+}
+function sheet(id){['sEdit','sRoute','sMenu'].forEach(s=>$(s).classList.toggle('open',s===id))}
+async function openEdit(b,isNew){
+  editing=b;$('eTitle').textContent=isNew?'Nuevo edificio':'Edificio';
+  $('fAddr').value=b.addr;$('fBox').value=b.boxes;$('fFloors').value=String(Math.min(7,b.floors));$('fNotes').value=b.notes;
+  $('eDel').style.display=isNew?'none':'';
+  $('eCand').hidden=!(b.st==='cand'||b.st==='no');
+  if(!$('eCand').hidden)$('eCandTxt').textContent=`${b.st==='no'?'Marcado como sin buzones fuera.':'Candidato del Catastro.'} ${b.boxes} viviendas · ${b.floors>=7?'7+':b.floors||'?'} pisos. ¿Tiene los buzones en la calle?`;
+  if(!b.addr&&b.st)revGeo(b);
+  const ph=(await all('p')).filter(p=>p.bid===b.id).sort((a,c)=>c.t-a.t).slice(0,6);
+  $('fThumbs').innerHTML='';ph.forEach(p=>{const i=new Image();i.src=URL.createObjectURL(p.blob);i.alt='Foto '+new Date(p.t).toLocaleString('es-ES');$('fThumbs').append(i)});
+  sheet('sEdit');
+}
+async function revGeo(b){try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&lat=${b.lat}&lon=${b.lng}`,{headers:{'Accept-Language':'es'}});const a=(await r.json()).address||{};
+  const t=[a.road,a.house_number].filter(Boolean).join(', ');if(t&&editing===b&&!$('fAddr').value)$('fAddr').value=t}catch(_){}}
+$('eYes').onclick=async()=>{editing.st='ok';await saveEdit();sheet(null);toast('Confirmado: se añade a tus rutas')};
+$('eNo').onclick=async()=>{editing.st='no';await saveEdit();sheet(null);toast('Descartado')};
+async function saveEdit(){
+  const b=editing;b.addr=$('fAddr').value.trim();b.boxes=Math.max(1,+$('fBox').value||1);b.floors=+$('fFloors').value;b.notes=$('fNotes').value.trim();
+  await put('b',b);if(!B.includes(b))B.push(b);draw();return b;
+}
+$('eSave').onclick=async()=>{await saveEdit();sheet(null);toast('Guardado')};
+$('eClose').onclick=()=>sheet(null);
+$('eDel').onclick=async()=>{if($('eDel').dataset.c!=='1'){$('eDel').dataset.c='1';$('eDel').textContent='¿Seguro? Toca otra vez';setTimeout(()=>{$('eDel').dataset.c='';$('eDel').textContent='Borrar'},3000);return}
+  await del('b',editing.id);B=B.filter(x=>x!==editing);route=route.filter(x=>x!==editing);draw();sheet(null);$('eDel').dataset.c='';$('eDel').textContent='Borrar'};
+$('eNav').onclick=()=>{const b=editing;location.href=`https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${b.lat},${b.lng}`};
+$('ePhoto').onclick=async()=>{await saveEdit();photoFor=editing;$('cam').click()};
+
+/* ---------- route: nearest neighbour + 2-opt ---------- */
+function plan(){
+  const min=+$('rMin').value||1,fl=+$('rFloors').value||1;
+  let pts=B.filter(b=>isOk(b)&&b.boxes>=min&&b.floors>=fl&&b.done!==today());
+  if($('rCand').checked&&me){const c=B.filter(b=>b.st==='cand'&&b.boxes>=min&&b.floors>=fl).map(b=>[b,dist(me,b)]).sort((a,z)=>a[1]-z[1]).slice(0,30).map(x=>x[0]);pts=pts.concat(c)}
+  if(!pts.length){route=[];return}
+  const start=me||pts[0];const out=[];let cur=start;const left=pts.slice();
+  while(left.length){let k=0,d=1e18;left.forEach((p,i)=>{const x=dist(cur,p);if(x<d){d=x;k=i}});cur=left.splice(k,1)[0];out.push(cur)}
+  const P=[start,...out];let better=true,guard=0;
+  while(better&&guard++<200){better=false;
+    for(let i=1;i<P.length-2;i++)for(let j=i+1;j<P.length-1;j++){
+      const d0=dist(P[i-1],P[i])+dist(P[j],P[j+1]),d1=dist(P[i-1],P[j])+dist(P[i],P[j+1]);
+      if(d1+0.5<d0){P.splice(i,j-i+1,...P.slice(i,j+1).reverse());better=true}}}
+  route=P.slice(1);
+}
+function renderRoute(){
+  let m=0;const s=me?[me,...route]:route;for(let i=1;i<s.length;i++)m+=dist(s[i-1],s[i]);
+  $('rInfo').textContent=route.length?`${route.length} paradas · ~${(m/1000).toFixed(1)} km a pie (línea recta) · ~${Math.round(m/1000/4.5*60+route.length*1.5)} min`:'No hay edificios pendientes con esos filtros. Añade edificios con ＋.';
+  $('rList').innerHTML=route.map((b,i)=>`<li data-id="${esc(b.id)}"><span class="num">${i+1}</span><span class="li-main">${esc(b.addr||'Sin dirección')}<small>${b.boxes} buzones · ${b.floors>=7?'7+':b.floors} pisos${b.notes?' · '+esc(b.notes):''}</small></span></li>`).join('');
+}
+$('rList').onclick=e=>{const li=e.target.closest('li');if(!li)return;const b=B.find(x=>x.id===li.dataset.id);map.setView([b.lat,b.lng],18);openEdit(b)};
+$('bRoute').onclick=()=>{plan();renderRoute();draw();sheet('sRoute');if(route.length){map.fitBounds(L.latLngBounds(route.map(b=>[b.lat,b.lng])).pad(.15))}};
+$('rCalc').onclick=()=>{plan();renderRoute();draw()};
+$('rMin').onchange=$('rFloors').onchange=drawCand;
+$('rClose').onclick=()=>sheet(null);
+$('rGmaps').onclick=()=>{if(!route.length)return;const r=route.slice(0,10);const dest=r[r.length-1];
+  const wp=r.slice(0,-1).map(b=>`${b.lat},${b.lng}`).join('|');
+  location.href=`https://www.google.com/maps/dir/?api=1&travelmode=walking${me?`&origin=${me.lat},${me.lng}`:''}&destination=${dest.lat},${dest.lng}${wp?'&waypoints='+encodeURIComponent(wp):''}`;
+  if(route.length>10)toast('Google Maps admite 10 paradas: abre de nuevo tras completarlas')};
+$('rReset').onclick=async()=>{for(const b of B){if(b.done){b.done=null;await put('b',b)}}plan();renderRoute();draw();toast('Jornada reiniciada')};
+
+/* ---------- photo with GPS stamp ---------- */
+let photoFor=null;
+$('bPhoto').onclick=()=>{
+  // Attach to nearest building within 40 m, else to a new one at your position
+  if(me&&B.length){const n=B.map(b=>[b,dist(me,b)]).sort((a,c)=>a[1]-c[1])[0];photoFor=n[1]<=40?n[0]:null}
+  $('cam').click();
+};
+$('cam').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  toast('Fijando GPS de precisión…',15000);
+  let pos;try{pos=await precisePos()}catch(_){pos=me}
+  if(!pos){toast('Sin GPS: activa la ubicación y repite la foto');return}
+  let b=photoFor;photoFor=null;
+  if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),lat:pos.lat,lng:pos.lng,addr:'',boxes:4,floors:4,notes:'Creado desde foto',done:null,created:Date.now()};await put('b',b);B.push(b)}
+  const off=dist(pos,b);
+  const blob=await stamp(f,pos,b);
+  await put('p',{id:String(Date.now()),bid:b.id,t:Date.now(),lat:pos.lat,lng:pos.lng,acc:pos.acc,off,day:today(),blob});
+  b.done=today();if(b.st)b.st='ok';await put('b',b);draw();plan();renderRoute();
+  toast(`Foto guardada · ±${Math.round(pos.acc)} m${off>30?` · ¡ojo! a ${Math.round(off)} m del edificio`:''}`,4000);
+};
+async function stamp(file,pos,b){
+  const img=await createImageBitmap(file);const max=1600,s=Math.min(1,max/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);const x=c.getContext('2d');
+  x.drawImage(img,0,0,c.width,c.height);
+  const fs=Math.round(c.width/32),pad=fs*.6;
+  const lines=[new Date().toLocaleString('es-ES'),`${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}  ±${Math.round(pos.acc)} m`,b.addr||'Barcelona',`${b.boxes} buzones · ${b.floors>=7?'7+':b.floors} pisos`];
+  const h=lines.length*fs*1.3+pad*2;x.fillStyle='rgba(20,33,61,.78)';x.fillRect(0,c.height-h,c.width,h);
+  x.fillStyle='#fff';x.font=`600 ${fs}px system-ui,sans-serif`;lines.forEach((l,i)=>x.fillText(l,pad,c.height-h+pad+fs*(i+1)*1.2));
+  return new Promise(ok=>c.toBlob(ok,'image/jpeg',.85));
+}
+
+/* ---------- export ---------- */
+const dl=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove()};
+$('bMenu').onclick=()=>sheet('sMenu');$('mClose').onclick=()=>sheet(null);
+$('mExport').onclick=()=>dl(new Blob([JSON.stringify({v:1,buildings:B},null,1)],{type:'application/json'}),`buzones-${today()}.json`);
+$('mImport').onclick=()=>$('imp').click();
+$('mLoad').onclick=async()=>{try{toast('Cargando candidatos…',20000);const j=await fetch('candidatos-santmarti.json').then(r=>r.json());
+  const have=new Set(B.map(b=>b.id));let n=0;
+  for(const [id,lat,lng,dw,fl] of j.c){if(have.has(id))continue;const b={id,lat,lng,addr:'',boxes:dw,floors:fl||0,notes:'',done:null,st:'cand',created:Date.now()};B.push(b);n++}
+  await tx('b','readwrite',o=>{B.forEach(b=>{if(b.st==='cand'&&!have.has(b.id))o.put(b)})});
+  draw();sheet(null);toast(`${n} candidatos añadidos. Acércate con zoom para verlos.`)}catch(e){toast('No se pudieron cargar los candidatos')}};
+$('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const j=JSON.parse(await f.text());for(const b of j.buildings||[]){if(typeof b.lat==='number'&&typeof b.lng==='number'){await put('b',b)}}B=await all('b');draw();toast('Copia restaurada')}catch(_){toast('Archivo no válido')}};
+$('mCsv').onclick=async()=>{const P=(await all('p')).filter(p=>p.day===today());const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;
+  const rows=[['hora','direccion','buzones','pisos','lat','lng','precision_m','dist_edificio_m'].join(',')].concat(P.map(p=>{const b=B.find(x=>x.id===p.bid)||{};return[q(new Date(p.t).toLocaleTimeString('es-ES')),q(b.addr),b.boxes,b.floors,p.lat.toFixed(6),p.lng.toFixed(6),Math.round(p.acc),Math.round(p.off)].join(',')}));
+  dl(new Blob([rows.join('\n')],{type:'text/csv'}),`reparto-${today()}.csv`)};
+$('mPhotos').onclick=async()=>{const P=(await all('p')).filter(p=>p.day===today());if(!P.length){toast('No hay fotos hoy');return}
+  const files=P.map((p,i)=>new File([p.blob],`reparto-${today()}-${String(i+1).padStart(3,'0')}.jpg`,{type:'image/jpeg'}));
+  if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files,title:'Fotos del reparto'});return}catch(_){}}
+  files.forEach((f,i)=>setTimeout(()=>dl(f,f.name),i*400))};
+
+/* ---------- boot ---------- */
+(async()=>{
+  try{db=await idb();B=await all('b')}catch(e){toast('No se puede guardar en este navegador')}
+  draw();startGPS();
+  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+}
+</script>
+</body>
+</html>
