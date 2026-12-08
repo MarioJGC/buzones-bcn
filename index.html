@@ -91,8 +91,8 @@ input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px;border
   <p class="hint">Todo se guarda solo en este móvil. Haz copia de seguridad de vez en cuando.</p>
   <div class="row"><button class="ghost" id="mExport">Copia de seguridad</button><button class="ghost" id="mImport">Restaurar copia</button></div>
   <div class="row" style="margin-top:8px"><button class="ghost" id="mCsv">Informe CSV de hoy</button><button class="ghost" id="mPhotos">Descargar fotos de hoy</button></div>
-  <div class="row" style="margin-top:8px"><button class="y" id="mLoad">Cargar candidatos de Sant Martí</button></div>
-  <p class="hint">Edificios del Catastro con 4 o más viviendas. Salen como puntos de color según los pisos (gris 1-2, verde 3-4, azul 5-6, morado 7+). Al pasar por delante toca el punto y marca "Sí" o "No".</p>
+  <div class="row" style="margin-top:8px"><button class="y" id="mLoad">Buscar edificios en esta zona</button></div>
+  <p class="hint">Descarga del Catastro los edificios con 4 o más viviendas de lo que ves en el mapa (hasta 1 km²; tarda 1-2 minutos y gasta unos MB de datos, mejor con wifi). Salen como puntos de color según los pisos (gris 1-2, verde 3-4, azul 5-6, morado 7+). Al pasar por delante toca el punto y marca "Sí" o "No".</p>
   <label for="mAcc">Precisión GPS exigida para la foto (metros)</label><input id="mAcc" type="number" value="15" min="3">
   <div class="row" style="margin-top:12px"><button class="ghost" id="mClose">Cerrar</button></div>
 </section>
@@ -273,11 +273,42 @@ const dl=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObje
 $('bMenu').onclick=()=>sheet('sMenu');$('mClose').onclick=()=>sheet(null);
 $('mExport').onclick=()=>dl(new Blob([JSON.stringify({v:1,buildings:B},null,1)],{type:'application/json'}),`buzones-${today()}.json`);
 $('mImport').onclick=()=>$('imp').click();
-$('mLoad').onclick=async()=>{try{toast('Cargando candidatos…',20000);const j=await fetch('candidatos-santmarti.json').then(r=>r.json());
-  const have=new Set(B.map(b=>b.id));let n=0;
-  for(const [id,lat,lng,dw,fl] of j.c){if(have.has(id))continue;const b={id,lat,lng,addr:'',boxes:dw,floors:fl||0,notes:'',done:null,st:'cand',created:Date.now()};B.push(b);n++}
-  await tx('b','readwrite',o=>{B.forEach(b=>{if(b.st==='cand'&&!have.has(b.id))o.put(b)})});
-  draw();sheet(null);toast(`${n} candidatos añadidos. Acércate con zoom para verlos.`)}catch(e){toast('No se pudieron cargar los candidatos')}};
+/* ---------- Catastro (INSPIRE WFS, CORS abierto) ---------- */
+const K0=0.9996,A=6378137,F=1/298.257222101,E2=F*(2-F),EP2=E2/(1-E2),L0=3*Math.PI/180;
+function ll2utm(lat,lng){const p=lat*Math.PI/180,l=lng*Math.PI/180,N=A/Math.sqrt(1-E2*Math.sin(p)**2),T=Math.tan(p)**2,C=EP2*Math.cos(p)**2,Aa=Math.cos(p)*(l-L0);
+  const M=A*((1-E2/4-3*E2*E2/64-5*E2**3/256)*p-(3*E2/8+3*E2*E2/32+45*E2**3/1024)*Math.sin(2*p)+(15*E2*E2/256+45*E2**3/1024)*Math.sin(4*p)-(35*E2**3/3072)*Math.sin(6*p));
+  return[500000+K0*N*(Aa+(1-T+C)*Aa**3/6+(5-18*T+T*T+72*C-58*EP2)*Aa**5/120),K0*(M+N*Math.tan(p)*(Aa*Aa/2+(5-T+9*C+4*C*C)*Aa**4/24+(61-58*T+T*T+600*C-330*EP2)*Aa**6/720))]}
+function utm2ll(E,Nn){const x=E-500000,M=Nn/K0,mu=M/(A*(1-E2/4-3*E2*E2/64-5*E2**3/256)),e1=(1-Math.sqrt(1-E2))/(1+Math.sqrt(1-E2));
+  const p1=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu)+(1097*e1**4/512)*Math.sin(8*mu);
+  const C1=EP2*Math.cos(p1)**2,T1=Math.tan(p1)**2,N1=A/Math.sqrt(1-E2*Math.sin(p1)**2),R1=A*(1-E2)/(1-E2*Math.sin(p1)**2)**1.5,D=x/(N1*K0);
+  const lat=p1-(N1*Math.tan(p1)/R1)*(D*D/2-(5+3*T1+10*C1-4*C1*C1-9*EP2)*D**4/24+(61+90*T1+298*C1+45*T1*T1-252*EP2-3*C1*C1)*D**6/720);
+  const lon=L0+(D-(1+2*T1+C1)*D**3/6+(5-2*C1+28*T1-3*C1*C1+8*EP2+24*T1*T1)*D**5/120)/Math.cos(p1);return[lat*180/Math.PI,lon*180/Math.PI]}
+const WFS='https://ovc.catastro.meh.es/INSPIRE/wfsBU.aspx?service=WFS&version=2.0.0&request=GetFeature&srsname=EPSG::25831&typenames=';
+let searching=false;
+$('mLoad').onclick=async()=>{
+  if(searching)return;searching=true;sheet(null);
+  const b=map.getBounds(),c=map.getCenter();let[x0,y0]=ll2utm(b.getSouth(),b.getWest()),[x1,y1]=ll2utm(b.getNorth(),b.getEast());
+  const[cx,cy]=ll2utm(c.lat,c.lng);x0=Math.max(x0,cx-500);x1=Math.min(x1,cx+500);y0=Math.max(y0,cy-500);y1=Math.min(y1,cy+500);
+  const tiles=[];for(let x=x0;x<x1;x+=500)for(let y=y0;y<y1;y+=500)tiles.push([Math.round(x),Math.round(y),Math.round(Math.min(x+500,x1)),Math.round(Math.min(y+500,y1))]);
+  const found={},floors={};let done=0;const step=()=>toast(`Buscando en el Catastro… ${Math.round(done/(tiles.length*2)*100)}%`,60000);step();
+  try{await Promise.all(tiles.map(async t=>{const bb=`&bbox=${t.join(',')}`;
+    const txt=await fetch(WFS+'BU:Building'+bb).then(r=>r.text());
+    for(const m of txt.split('<bu-ext2d:Building gml:id="ES.SDGC.BU.').slice(1)){const id=m.slice(0,m.indexOf('"'));
+      const dw=+((m.match(/<bu-ext2d:numberOfDwellings>(\d+)</)||[])[1]||0);
+      const lc=m.match(/<gml:lowerCorner>([\d.]+) ([\d.]+)/),uc=m.match(/<gml:upperCorner>([\d.]+) ([\d.]+)/);
+      if(dw>=4&&lc&&uc)found[id]=[(+lc[1]+ +uc[1])/2,(+lc[2]+ +uc[2])/2,dw]}
+    done++;step();
+    const pt=await fetch(WFS+'BU:BuildingPart'+bb).then(r=>r.text());
+    for(const m of pt.matchAll(/gml:id="ES\.SDGC\.BU\.([^_"]+)_part\d+"[\s\S]*?numberOfFloorsAboveGround>(\d+)</g)){if(!(floors[m[1]]>=+m[2]))floors[m[1]]=+m[2]}
+    done++;step()}));
+    const have=new Set(B.map(x=>x.id)),add=[];
+    for(const[id,[E,N,dw]] of Object.entries(found)){if(have.has(id))continue;const[lat,lng]=utm2ll(E,N);
+      add.push({id,lat,lng,addr:'',boxes:dw,floors:floors[id]||0,notes:'',done:null,st:'cand',created:Date.now()})}
+    if(add.length)await tx('b','readwrite',o=>{add.forEach(x=>o.put(x))});B.push(...add);draw();
+    toast(`${add.length} edificios nuevos con 4+ viviendas (${Object.keys(found).length} en la zona).`,5000);
+  }catch(e){toast('No se pudo consultar el Catastro. Prueba con wifi o más tarde.',5000)}
+  searching=false;
+};
 $('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const j=JSON.parse(await f.text());for(const b of j.buildings||[]){if(typeof b.lat==='number'&&typeof b.lng==='number'){await put('b',b)}}B=await all('b');draw();toast('Copia restaurada')}catch(_){toast('Archivo no válido')}};
 $('mCsv').onclick=async()=>{const P=(await all('p')).filter(p=>p.day===today());const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;
   const rows=[['hora','direccion','buzones','pisos','lat','lng','precision_m','dist_edificio_m'].join(',')].concat(P.map(p=>{const b=B.find(x=>x.id===p.bid)||{};return[q(new Date(p.t).toLocaleTimeString('es-ES')),q(b.addr),b.boxes,b.floors,p.lat.toFixed(6),p.lng.toFixed(6),Math.round(p.acc),Math.round(p.off)].join(',')}));
