@@ -93,6 +93,7 @@ input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px;border
   <div class="row" style="margin-top:8px"><button class="ghost" id="mCsv">Informe CSV de hoy</button><button class="ghost" id="mPhotos">Descargar fotos de hoy</button></div>
   <div class="row" style="margin-top:8px"><button class="y" id="mLoad">Buscar edificios en esta zona</button></div>
   <p class="hint">Descarga del Catastro los edificios con 4 o más viviendas de lo que ves en el mapa (hasta 1 km²; tarda 1-2 minutos y gasta unos MB de datos, mejor con wifi). Salen como puntos de color según los pisos (gris 1-2, verde 3-4, azul 5-6, morado 7+). Al pasar por delante toca el punto y marca "Sí" o "No".</p>
+  <label class="chk"><input type="checkbox" id="mAuto" checked> Guardar cada foto en el móvil automáticamente</label>
   <label for="mAcc">Precisión GPS exigida para la foto (metros)</label><input id="mAcc" type="number" value="15" min="3">
   <div class="row" style="margin-top:12px"><button class="ghost" id="mClose">Cerrar</button></div>
 </section>
@@ -252,20 +253,56 @@ $('cam').onchange=async e=>{
   let b=photoFor;photoFor=null;
   if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),lat:pos.lat,lng:pos.lng,addr:'',boxes:4,floors:4,notes:'Creado desde foto',done:null,created:Date.now()};await put('b',b);B.push(b)}
   const off=dist(pos,b);
-  const blob=await stamp(f,pos,b);
+  const blob=await stamp(f,pos,b);if(autoSave())dl(blob,blob.fname);
   await put('p',{id:String(Date.now()),bid:b.id,t:Date.now(),lat:pos.lat,lng:pos.lng,acc:pos.acc,off,day:today(),blob});
   b.done=today();if(b.st)b.st='ok';await put('b',b);draw();plan();renderRoute();
   toast(`Foto guardada · ±${Math.round(pos.acc)} m${off>30?` · ¡ojo! a ${Math.round(off)} m del edificio`:''}`,4000);
 };
+const withTimeout=(p,ms)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),ms))]);
+const loadImg=src=>new Promise(r=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src});
+async function geoInfo(pos){try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat=${pos.lat}&lon=${pos.lng}`,{headers:{'Accept-Language':'es'}});return await r.json()}catch(_){return null}}
+async function weather(pos){try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(3)}&longitude=${pos.lng.toFixed(3)}&current=temperature_2m,weather_code`);return (await r.json()).current}catch(_){return null}}
+async function miniMap(pos,size){
+  const z=17,n=2**z,fx=(pos.lng+180)/360*n,la=pos.lat*Math.PI/180,fy=(1-Math.log(Math.tan(la)+1/Math.cos(la))/Math.PI)/2*n;
+  const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');x.fillStyle='#e8e4dc';x.fillRect(0,0,512,512);
+  const tx=Math.floor(fx-1),ty=Math.floor(fy-1),ox=(fx-tx)*256-256,oy=(fy-ty)*256-256;
+  const jobs=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)jobs.push(loadImg(`https://tile.openstreetmap.org/${z}/${tx+i}/${ty+j}.png`).then(im=>{if(im)x.drawImage(im,i*256-ox,j*256-oy)}));
+  await withTimeout(Promise.all(jobs),5000);
+  x.fillStyle='#e63946';x.strokeStyle='#fff';x.lineWidth=6;x.beginPath();x.arc(256,236,26,Math.PI,0);x.lineTo(256,290);x.closePath();x.fill();x.stroke();
+  x.fillStyle='#fff';x.beginPath();x.arc(256,236,9,0,7);x.fill();
+  x.fillStyle='rgba(255,255,255,.85)';x.fillRect(0,480,140,32);x.fillStyle='#333';x.font='600 22px system-ui';x.fillText('© OSM',10,504);
+  return c;
+}
+const wIcon=(x,cx,cy,r,code)=>{if(code==null)return;const sun=code<=2,rain=code>=51;
+  if(sun){x.fillStyle='#ffb703';x.beginPath();x.arc(cx,cy,r*.6,0,7);x.fill();x.strokeStyle='#ffb703';x.lineWidth=r*.12;for(let k=0;k<8;k++){const a=k*Math.PI/4;x.beginPath();x.moveTo(cx+Math.cos(a)*r*.78,cy+Math.sin(a)*r*.78);x.lineTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);x.stroke()}}
+  if(!sun||code===2){x.fillStyle='#e9ecef';[[-.3,.15,.45],[.2,.05,.55],[.55,.25,.35]].forEach(([dx,dy,rr])=>{x.beginPath();x.arc(cx+dx*r,cy+dy*r,rr*r,0,7);x.fill()})}
+  if(rain){x.strokeStyle='#4cc9f0';x.lineWidth=r*.1;for(let k=-1;k<2;k++){x.beginPath();x.moveTo(cx+k*r*.35,cy+r*.75);x.lineTo(cx+k*r*.35-r*.12,cy+r*1.05);x.stroke()}}};
 async function stamp(file,pos,b){
-  const img=await createImageBitmap(file);const max=1600,s=Math.min(1,max/Math.max(img.width,img.height));
-  const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);const x=c.getContext('2d');
-  x.drawImage(img,0,0,c.width,c.height);
-  const fs=Math.round(c.width/32),pad=fs*.6;
-  const lines=[new Date().toLocaleString('es-ES'),`${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}  ±${Math.round(pos.acc)} m`,b.addr||'Barcelona',`${b.boxes} buzones · ${b.floors>=7?'7+':b.floors} pisos`];
-  const h=lines.length*fs*1.3+pad*2;x.fillStyle='rgba(20,33,61,.78)';x.fillRect(0,c.height-h,c.width,h);
-  x.fillStyle='#fff';x.font=`600 ${fs}px system-ui,sans-serif`;lines.forEach((l,i)=>x.fillText(l,pad,c.height-h+pad+fs*(i+1)*1.2));
-  return new Promise(ok=>c.toBlob(ok,'image/jpeg',.85));
+  const[img,geo,wx,mm]=await Promise.all([createImageBitmap(file),withTimeout(geoInfo(pos),5000),withTimeout(weather(pos),5000),miniMap(pos)]);
+  const max=2000,s=Math.min(1,max/Math.max(img.width,img.height));
+  const W=Math.round(img.width*s),H=Math.round(img.height*s);
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(img,0,0,W,H);
+  const ph=Math.round(Math.min(W,H)*.34),py=H-ph,u=ph/100;
+  x.fillStyle='rgba(0,0,0,.55)';x.fillRect(0,py,W,ph);
+  x.drawImage(mm,0,py,ph,ph);
+  const a=(geo&&geo.address)||{},city=a.city||a.town||a.village||a.municipality||'Barcelona';
+  const full=[[a.road,a.house_number].filter(Boolean).join(', '),a.postcode,city,a.state||'Catalunya',a.country||'España'].filter(Boolean).join(', ')||b.addr||'';
+  const d=new Date(),p2=v=>String(v).padStart(2,'0'),wd=['dom','lun','mar','mié','jue','vie','sáb'][d.getDay()];
+  const tx=ph+u*5,tw=W-tx-u*4,hasW=wx&&wx.temperature_2m!=null,cw=hasW?u*26:0;
+  const fit=(t,sz,w,weight)=>{x.font=`${weight} ${sz}px system-ui,sans-serif`;while(x.measureText(t).width>w&&sz>8){sz-=1;x.font=`${weight} ${sz}px system-ui,sans-serif`}return sz};
+  x.fillStyle='#fff';x.textBaseline='alphabetic';x.textAlign='center';const cx=tx+(tw-cw)/2;
+  fit(full,u*6.5,tw-cw,400);x.fillText(full,cx,py+u*11);
+  [[city,23],[a.state||'Catalunya',16],[a.country||'España',16]].forEach(([t,sz],i)=>{fit(t,u*sz*.62,tw-cw,500);x.fillText(t,cx,py+u*(30+i*17))});
+  const ts=`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} (${wd})  ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  fit(ts,u*9,tw-cw,600);x.fillText(ts,cx,py+u*79);
+  const co=`${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}  ±${Math.round(pos.acc)} m`;fit(co,u*7,tw-cw,400);x.fillText(co,cx,py+u*92);
+  if(hasW){const rx=W-u*16;wIcon(x,rx,py+u*16,u*10,wx.weather_code);x.textAlign='right';x.fillStyle='#fff';
+    x.font=`500 ${u*12}px system-ui,sans-serif`;x.fillText(`${Math.round(wx.temperature_2m)}°C`,W-u*4,py+u*55);
+    x.fillText(`${Math.round(wx.temperature_2m*9/5+32)}°F`,W-u*4,py+u*75)}
+  if(!b.addr&&a.road){b.addr=[a.road,a.house_number].filter(Boolean).join(', ')}
+  const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.88));
+  blob.fname=`buzon-${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.jpg`;
+  return blob;
 }
 
 /* ---------- export ---------- */
@@ -318,6 +355,9 @@ $('mPhotos').onclick=async()=>{const P=(await all('p')).filter(p=>p.day===today(
   if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files,title:'Fotos del reparto'});return}catch(_){}}
   files.forEach((f,i)=>setTimeout(()=>dl(f,f.name),i*400))};
 
+const autoSave=()=>$('mAuto').checked;
+try{$('mAuto').checked=localStorage.getItem('autosave')!=='0'}catch(_){}
+$('mAuto').onchange=()=>{try{localStorage.setItem('autosave',$('mAuto').checked?'1':'0')}catch(_){}};
 /* ---------- boot ---------- */
 (async()=>{
   try{db=await idb();B=await all('b')}catch(e){toast('No se puede guardar en este navegador')}
